@@ -1,0 +1,170 @@
+<!--
+  ============================================
+  INTÉGRATION LICENCE — À coller dans luminis-tracker.html
+  Juste après <script src="supabase..."> et AVANT le reste du JS
+  ============================================
+-->
+
+<!-- Écran de vérification de licence -->
+<div id="licenseScreen" style="
+  position:fixed;inset:0;background:#060809;z-index:9999;
+  display:flex;align-items:center;justify-content:center;
+  font-family:'JetBrains Mono',monospace;
+">
+  <div style="background:#0c0f12;border:1px solid #1a1f2e;border-radius:12px;padding:36px;width:380px;max-width:94vw;text-align:center">
+    <div style="font-family:'Rajdhani',sans-serif;font-size:22px;font-weight:800;color:#00e5ff;letter-spacing:2px;margin-bottom:6px">LUMINIS TRACKER</div>
+    <div style="font-size:9px;color:#3a4a5a;letter-spacing:2px;margin-bottom:28px">ACCÈS SÉCURISÉ</div>
+
+    <div id="licCheckMsg" style="font-size:11px;color:#6a7f94;margin-bottom:20px">Entrez votre clé de licence</div>
+
+    <input id="licKeyInput" type="text" placeholder="LUMIN-XXXX-YYYY-ZZZZ"
+      style="width:100%;background:#060809;border:1px solid #1a1f2e;color:#c8d8e8;
+      font-family:'JetBrains Mono',monospace;font-size:12px;padding:10px 14px;
+      border-radius:6px;outline:none;text-transform:uppercase;letter-spacing:2px;
+      text-align:center;margin-bottom:12px"
+      oninput="this.value=this.value.toUpperCase()"
+    >
+
+    <button onclick="checkLicense()" id="licBtn"
+      style="width:100%;padding:11px;background:#00e5ff;color:#000;border:none;
+      border-radius:6px;font-family:'JetBrains Mono',monospace;font-size:12px;
+      font-weight:700;cursor:pointer;letter-spacing:1px">
+      VÉRIFIER →
+    </button>
+
+    <div id="licTimer" style="font-size:9px;color:#3a4a5a;margin-top:16px;display:none"></div>
+  </div>
+</div>
+
+<script>
+// ════════════════════════════════════
+// CONFIGURATION — À MODIFIER
+// ════════════════════════════════════
+const LICENSE_EDGE_URL = 'https://fyipvtecyyfrvzgvewxm.supabase.co/functions/v1/check-license';
+// Remplacer TON_PROJET par l'URL de ton projet Supabase
+
+// ════════════════════════════════════
+// VÉRIFICATION DE LICENCE
+// ════════════════════════════════════
+const STORAGE_KEY = 'luminis_license';
+const CHECK_INTERVAL = 30 * 60 * 1000; // re-vérifier toutes les 30min
+
+async function checkLicense() {
+  const input = document.getElementById('licKeyInput');
+  const msg = document.getElementById('licCheckMsg');
+  const btn = document.getElementById('licBtn');
+
+  const key = input.value.trim();
+  if (!key) { msg.style.color='#ff5733'; msg.textContent='Entrez votre clé de licence'; return; }
+
+  btn.textContent = 'VÉRIFICATION…';
+  btn.style.opacity = '.6';
+  btn.disabled = true;
+  msg.style.color = '#6a7f94';
+  msg.textContent = 'Connexion au serveur…';
+
+  try {
+    const res = await fetch(LICENSE_EDGE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ license_key: key })
+    });
+
+    const data = await res.json();
+
+    if (data.valid) {
+      // Sauvegarder la clé et l'expiration
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        key,
+        expires_at: data.expires_at,
+        checked_at: Date.now()
+      }));
+      grantAccess(data);
+    } else {
+      msg.style.color = '#ff5733';
+      msg.textContent = '✕ ' + (data.reason || 'Licence invalide');
+      btn.textContent = 'VÉRIFIER →';
+      btn.style.opacity = '1';
+      btn.disabled = false;
+    }
+  } catch (e) {
+    msg.style.color = '#ff5733';
+    msg.textContent = '✕ Impossible de contacter le serveur';
+    btn.textContent = 'VÉRIFIER →';
+    btn.style.opacity = '1';
+    btn.disabled = false;
+  }
+}
+
+function grantAccess(data) {
+  document.getElementById('licenseScreen').style.display = 'none';
+
+  // Afficher le temps restant dans le header si possible
+  if (data.hours_left !== null) {
+    const timerEl = document.getElementById('licTimer');
+    if (timerEl) { timerEl.style.display = 'block'; timerEl.textContent = `⏱ ${data.hours_left}h restantes`; }
+    // Afficher dans le header du tracker
+    setTimeout(() => {
+      const ltxt = document.getElementById('ltxt');
+      if (ltxt) ltxt.title = `Licence valide — ${data.hours_left}h restantes`;
+    }, 500);
+  }
+
+  // Re-vérifier périodiquement
+  setInterval(() => reCheckLicense(), CHECK_INTERVAL);
+}
+
+async function reCheckLicense() {
+  const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  if (!stored.key) { showLicenseScreen('Session expirée'); return; }
+
+  // Vérification locale rapide
+  if (stored.expires_at && new Date(stored.expires_at) < new Date()) {
+    showLicenseScreen('Votre licence de 24h a expiré');
+    return;
+  }
+
+  // Re-vérification serveur
+  try {
+    const res = await fetch(LICENSE_EDGE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ license_key: stored.key })
+    });
+    const data = await res.json();
+    if (!data.valid) showLicenseScreen(data.reason || 'Licence invalide');
+  } catch {}
+}
+
+function showLicenseScreen(reason) {
+  document.getElementById('licenseScreen').style.display = 'flex';
+  document.getElementById('licCheckMsg').style.color = '#ff5733';
+  document.getElementById('licCheckMsg').textContent = reason || 'Accès requis';
+  document.getElementById('licBtn').textContent = 'VÉRIFIER →';
+  document.getElementById('licBtn').style.opacity = '1';
+  document.getElementById('licBtn').disabled = false;
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+// Entrée avec Enter
+document.getElementById('licKeyInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') checkLicense();
+});
+
+// Auto-check si clé déjà sauvegardée
+window.addEventListener('load', async () => {
+  const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  if (!stored.key) return;
+
+  // Vérification locale
+  if (stored.expires_at && new Date(stored.expires_at) < new Date()) {
+    showLicenseScreen('Votre licence de 24h a expiré');
+    return;
+  }
+
+  // Pré-remplir et vérifier
+  document.getElementById('licKeyInput').value = stored.key;
+  document.getElementById('licCheckMsg').textContent = 'Vérification en cours…';
+  await checkLicense();
+});
+</script>
